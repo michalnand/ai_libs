@@ -29,8 +29,9 @@ class ImageFeaturesPipeline:
         self.optimizer = torch.optim.Adam(self.model.parameters(), lr=config.learning_rate)
 
         # loss term weights
-        self.w_sim = config.w_sim
-        self.w_ssl = config.w_ssl
+        self.w_sim      = config.w_sim
+        self.w_ssl      = config.w_ssl
+        self.w_corner   = config.w_corner
 
         # create path if not exists
         self.result_path = Path(config.result_path)
@@ -118,7 +119,7 @@ class ImageFeaturesPipeline:
         x1 = x1.float().to(self.device)
 
         # obtain model features
-        z0 = self.model(x0)
+        z0 = self.model(x0) 
         z1 = self.model(x1)
 
         # matching points
@@ -128,6 +129,10 @@ class ImageFeaturesPipeline:
         diff = ((zs0 - zs1)**2).mean(dim=-1) # Shape: (B, K)
         valid_count = valid_mask.sum().clamp(min=1)
         loss_sim = (diff * valid_mask).sum() / valid_count
+
+        # multiscale corner loss in feature space
+        loss_corner = self._multiscale_feature_corner_loss(z0)
+
 
         # self supervised regularization (Fix: Apply ONLY to valid points, on both views)
         # zs0[valid_mask] flattens the valid points into shape (N_valid, C)
@@ -167,7 +172,8 @@ class ImageFeaturesPipeline:
 
         loss_ssl = self.ssl_loss_func(valid_zs0_proj) + self.ssl_loss_func(valid_zs1_proj)
 
-        loss = self.w_sim * loss_sim + self.w_ssl * loss_ssl
+        # final loss
+        loss = self.w_sim * loss_sim + self.w_corner*loss_corner + self.w_ssl * loss_ssl
 
         # optimization
         self.optimizer.zero_grad()
@@ -219,6 +225,7 @@ class ImageFeaturesPipeline:
             log_result = {
                 "loss_total": round(loss.item(), 5),
                 "loss_sim": round(loss_sim.item(), 5),
+                "loss_corner": round(loss_corner.item(), 5),
                 "loss_ssl": round(loss_ssl.item(), 5),
 
                 "z_mag": round(z_mag, 5),   
@@ -314,3 +321,55 @@ class ImageFeaturesPipeline:
             "exp_var_2s": get_n_features(0.95),   # 95% variance
             "exp_var_3s": get_n_features(0.997)   # 99.7% variance
         }
+
+
+    def _corner_response_loss(self, z, eps=1e-6):
+        """
+        z: (B, C, H, W)
+
+        Encourages balanced spatial variation in feature space.
+        Returns scalar loss to minimize.
+        """
+
+        # Spatial derivatives (central differences)
+        dx = z[:, :, :, 2:] - z[:, :, :, :-2]
+        dy = z[:, :, 2:, :] - z[:, :, :-2, :]
+
+        # Align spatial dimensions
+        dx = dx[:, :, 1:-1, :]
+        dy = dy[:, :, :, 1:-1]
+
+        # Structure tensor (mean across feature channels)
+        Jxx = (dx * dx).mean(dim=1)
+        Jyy = (dy * dy).mean(dim=1)
+        Jxy = (dx * dy).mean(dim=1)
+
+        det = Jxx * Jyy - Jxy.square()
+        trace = Jxx + Jyy
+
+        # Shi-Tomasi / Harris-inspired response
+        response = det / (trace + eps)
+
+        # Maximize corner response
+        return -response.mean()
+
+
+    def _multiscale_feature_corner_loss(self, z, num_scales=4, eps=1e-6):
+        """
+        z: (B, C, H, W)
+
+        Multi-scale feature-space corner regularization.
+        """
+        # Normalize descriptor magnitude once
+        z = torch.nn.functional.normalize(z, p=2, dim=1, eps=eps)
+
+        loss = 0.0
+
+        for scale in range(num_scales):
+
+            loss = loss + self._corner_response_loss(z, eps)
+
+            if scale < num_scales - 1:
+                z = torch.nn.functional.avg_pool2d(z, kernel_size=2, stride=2)
+
+        return loss / num_scales
