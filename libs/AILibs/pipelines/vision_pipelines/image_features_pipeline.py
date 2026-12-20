@@ -131,7 +131,7 @@ class ImageFeaturesPipeline:
         loss_sim = (diff * valid_mask).sum() / valid_count
 
         # multiscale corner loss in feature space
-        loss_corner = self._multiscale_feature_corner_loss(z0)
+        loss_corner = self._multiscale_feature_corner_loss(z0) + self._multiscale_feature_corner_loss(z1)
 
 
         # self supervised regularization (Fix: Apply ONLY to valid points, on both views)
