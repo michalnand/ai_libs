@@ -340,9 +340,9 @@ class ImageFeaturesPipeline:
         dy = dy[:, :, :, 1:-1]
 
         # Structure tensor (mean across feature channels)
-        Jxx = (dx * dx).mean(dim=1)
-        Jyy = (dy * dy).mean(dim=1)
-        Jxy = (dx * dy).mean(dim=1)
+        Jxx = (dx * dx).sum(dim=1)
+        Jyy = (dy * dy).sum(dim=1)
+        Jxy = (dx * dy).sum(dim=1)
 
         # Local spatial aggregation 
         Jxx = torch.nn.functional.avg_pool2d(Jxx, 3, stride=1, padding=1)
