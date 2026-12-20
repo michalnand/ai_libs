@@ -7,21 +7,22 @@ name = "AILibs"
 version = "1.0.0"
 description = "A custom AI library."
 authors = [
-  { name="Your Name", email="your@email.com" }
+    { name = "Your Name", email = "your@email.com" }
 ]
 readme = "README.md"
 requires-python = ">=3.8"
-dependencies = [
-  # Add runtime dependencies here, e.g. "numpy", "requests>=2.0"
-]
+dependencies = []
 
 [project.optional-dependencies]
 dev = [
-  "torch",
-  "pytest",
-  "black",
-  "mypy"
-  "hdbscan"
+    "torch",
+    "pytest",
+    "black",
+    "mypy",
+    "hdbscan",
+    "matplotlib",
+    "umap-learn",
+    "hdbscan"
 ]
 
 [tool.setuptools.packages.find]
