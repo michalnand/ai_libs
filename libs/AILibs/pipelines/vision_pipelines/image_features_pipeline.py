@@ -344,6 +344,11 @@ class ImageFeaturesPipeline:
         Jyy = (dy * dy).mean(dim=1)
         Jxy = (dx * dy).mean(dim=1)
 
+        # Local spatial aggregation 
+        Jxx = torch.nn.functional.avg_pool2d(Jxx, 3, stride=1, padding=1)
+        Jyy = torch.nn.functional.avg_pool2d(Jyy, 3, stride=1, padding=1)
+        Jxy = torch.nn.functional.avg_pool2d(Jxy, 3, stride=1, padding=1)
+
         det = Jxx * Jyy - Jxy.square()
         trace = Jxx + Jyy
 
