@@ -147,8 +147,8 @@ class ImageFeaturesPipeline:
         kp0_mask, kp1_mask = self._select_matching_keypoints(z0, z1, z0_candidates_mask, M.to(self.device), p=0.15, min_similarity=0.0, eps=1e-8)
 
         
-        kp0_mask_blur = self._gaussian_blur_mask(kp0_mask).detach()
-        kp1_mask_blur = self._gaussian_blur_mask(kp1_mask).detach()
+        kp0_mask_blur = self._gaussian_blur_mask(kp0_mask.unsqueeze(1)).detach()
+        kp1_mask_blur = self._gaussian_blur_mask(kp1_mask.unsqueeze(1)).detach()
 
         loss_func = torch.nn.BCEWithLogitsLoss()
         loss_keypoints = loss_func(d0, kp0_mask_blur) + loss_func(d1, kp1_mask_blur)
@@ -543,4 +543,4 @@ class ImageFeaturesPipeline:
         kernel2d = torch.outer(kernel, kernel)
         kernel2d = kernel2d[None, None]
 
-        return torch.nn.functional.conv2d(mask.float().unsqueeze(1), kernel2d, padding=radius).squeeze(1)
+        return torch.nn.functional.conv2d(mask.float(), kernel2d, padding=radius)
