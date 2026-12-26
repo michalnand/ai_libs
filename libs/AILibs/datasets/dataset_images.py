@@ -6,7 +6,7 @@ from .images_loader import *
 from .dataset_collator import *
 
 class DatasetImages:
-    def __init__(self, root_path, num_workers=8):
+    def __init__(self, root_path, size=None, num_workers=8):
         dirs = os.listdir(root_path)          
         print(dirs)
 
@@ -14,7 +14,7 @@ class DatasetImages:
         # Minor fix: used os.path.join for safer cross-platform path building
         for d in dirs:
             path = os.path.join(root_path, d)
-            self.images_datasets.append(ImagesLoader(path, keep_uint8=True))
+            self.images_datasets.append(ImagesLoader(path, size=size, keep_uint8=True))
 
         self.dataset = DatasetCollator(self.images_datasets)
         

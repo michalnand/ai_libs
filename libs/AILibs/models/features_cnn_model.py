@@ -70,7 +70,10 @@ class FeaturesCNNModel(torch.nn.Module):
 
         self.conv_out_0 = torch.nn.Conv2d(num_features, 2*num_features, kernel_size=1, stride=1, padding=0)
         self.act_out    = torch.nn.SiLU()
-        self.conv_out_1 = torch.nn.Conv2d(2*num_features, num_features, kernel_size=1, stride=1, padding=0)
+
+        self.conv_out_z = torch.nn.Conv2d(2*num_features, num_features, kernel_size=1, stride=1, padding=0)
+
+        self.conv_out_d = torch.nn.Conv2d(2*num_features, 1, kernel_size=1, stride=1, padding=0)
 
         
         torch.nn.init.orthogonal_(self.conv_in.weight, gain=math.sqrt(2))
@@ -79,8 +82,11 @@ class FeaturesCNNModel(torch.nn.Module):
         torch.nn.init.orthogonal_(self.conv_out_0.weight, gain=math.sqrt(2))
         torch.nn.init.zeros_(self.conv_out_0.bias)    
 
-        torch.nn.init.orthogonal_(self.conv_out_1.weight, gain=1)
-        torch.nn.init.zeros_(self.conv_out_1.bias)    
+        torch.nn.init.orthogonal_(self.conv_out_z.weight, gain=1)
+        torch.nn.init.zeros_(self.conv_out_z.bias)    
+
+        torch.nn.init.orthogonal_(self.conv_out_d.weight, gain=1)
+        torch.nn.init.zeros_(self.conv_out_d.bias)    
 
 
 
@@ -108,8 +114,10 @@ class FeaturesCNNModel(torch.nn.Module):
         z = torch.concatenate([z0, z1, z2, z3], dim=1)
 
         z = self.conv_out_0(z)
-        z = self.act_out(z)
-        z = self.conv_out_1(z)
+        z = self.act_out(z) 
 
-        return z
+        z_out = self.conv_out_z(z)
+        d_out = self.conv_out_d(z)
+
+        return z_out, d_out
 

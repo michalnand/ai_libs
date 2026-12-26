@@ -31,7 +31,7 @@ class ImageFeaturesPipeline:
         # loss term weights
         self.w_sim      = config.w_sim
         self.w_ssl      = config.w_ssl
-        self.w_corner   = config.w_corner
+        self.w_kp       = config.w_kp
 
         # create path if not exists
         self.result_path = Path(config.result_path)
@@ -118,62 +118,44 @@ class ImageFeaturesPipeline:
         x0 = x0.float().to(self.device) 
         x1 = x1.float().to(self.device)
 
-        # obtain model features
-        z0 = self.model(x0) 
-        z1 = self.model(x1)
+        # obtain  features and keypoints logits
+        z0, d0 = self.model(x0) 
+        z1, d1 = self.model(x1)
 
-        # matching points
-        zs0, zs1, valid_mask = self._sample_matching_features(z0, z1, M.to(self.device), self.num_points)
+        
+        # matching points - transformations invariance term
+        zs0_inv, zs1_inv, valid_mask, p0, p1 = self._sample_matching_features(z0, z1, M.to(self.device), self.num_points)
 
         # similarity loss term (Fix: Average over channels before applying mask)
-        diff = ((zs0 - zs1)**2).mean(dim=-1) # Shape: (B, K)
+        diff = ((zs0_inv - zs1_inv)**2).mean(dim=-1) # Shape: (B, K)
         valid_count = valid_mask.sum().clamp(min=1)
         loss_sim = (diff * valid_mask).sum() / valid_count
 
-        # multiscale corner loss in feature space
-        loss_corner = self._multiscale_feature_corner_loss(z0) + self._multiscale_feature_corner_loss(z1)
-
-
         # self supervised regularization (Fix: Apply ONLY to valid points, on both views)
-        # zs0[valid_mask] flattens the valid points into shape (N_valid, C)
-        valid_zs0 = zs0[valid_mask]
-        valid_zs1 = zs1[valid_mask]
+        # zs0_inv[valid_mask] flattens the valid points into shape (N_valid, C)
+        valid_zs0_inv = zs0_inv[valid_mask]
+        valid_zs1_inv = zs1_inv[valid_mask]
 
-        if False:
-            print("\n\n\n")
-            
-            print("x0     = ", x0.shape)
-            print("x1     = ", x1.shape)
-            print("z0     = ", z0.shape)
-            print("z1     = ", z1.shape)
-            print("dx_mag = ", ((x0 - x1)**2).mean())
-            print("dz_mag = ", ((z0 - z1)**2).mean())
+       
+        # keypoints prediciton loss
+        # select most distinctive points as good targets
+        with torch.no_grad:
+            z0_pos, z0_neg = self._get_distinctiveness_indices(z0, self.num_points)
+            z1_pos, z1_neg = self._get_distinctiveness_indices(z1, self.num_points)
 
-            
-            print("zs0 = ", zs0.shape)
-            print("zs1 = ", zs1.shape)
-            print("dzs_mag = ", ((zs0 - zs1)**2).mean())
+            z0_targets = 0.5 + 0.5 * (z0_pos.float() - z0_neg.float())
+            z1_targets = 0.5 + 0.5 * (z1_pos.float() - z1_neg.float())
 
-            print("valid_zs0  = ", valid_zs0.shape)
-            print("valid_zs1  = ", valid_zs1.shape)
-            print("d_valid_zs = ", ((valid_zs0 - valid_zs1)**2).mean())
+        loss_func = torch.nn.BCEWithLogitsLoss()
+        loss_keypoints = loss_func(d0, z0_targets) + loss_func(d1, z1_targets)
 
-            print("\n\n\n")
 
+        # self supervised regularization
+        loss_ssl = self.ssl_loss_func(valid_zs0_inv) + self.ssl_loss_func(valid_zs1_inv)
         
-        # optional features projector, isolate self supervised loss
-        if hasattr(self.model, "projector"):
-            valid_zs0_proj = self.model.projector(valid_zs0)
-            valid_zs1_proj = self.model.projector(valid_zs1)
-        else:   
-            valid_zs0_proj = valid_zs0
-            valid_zs1_proj = valid_zs1
-
-
-        loss_ssl = self.ssl_loss_func(valid_zs0_proj) + self.ssl_loss_func(valid_zs1_proj)
-
+       
         # final loss
-        loss = self.w_sim * loss_sim + self.w_corner*loss_corner + self.w_ssl * loss_ssl
+        loss = self.w_sim * loss_sim + self.w_ssl * loss_ssl + self.w_kp * loss_keypoints
 
         # optimization
         self.optimizer.zero_grad()
@@ -184,34 +166,32 @@ class ImageFeaturesPipeline:
         if log_enabled:
             with torch.no_grad():
                 # Mean, and Standard deviation across features
-                z_mag = (valid_zs0**2).mean().item()
-                z_std = valid_zs0.std(dim=0).mean().item()
+                z_mag = (valid_zs0_inv**2).mean().item()
+                z_std = valid_zs0_inv.std(dim=0).mean().item()
 
-                z_proj_mag = (valid_zs0_proj**2).mean().item()
-                z_proj_std = valid_zs0_proj.std(dim=0).mean().item()
                 
                 # Ratio of points that fell inside the valid frame
                 valid_ratio = valid_mask.float().mean().item()
                 valid_count = valid_mask.sum().item()
 
-                if valid_count > 1:
+                if valid_count > 1: 
                     # Positive match similarity
-                    pos_cos = torch.nn.functional.cosine_similarity(valid_zs0, valid_zs1, dim=-1).mean().item()
+                    pos_cos = torch.nn.functional.cosine_similarity(valid_zs0_inv, valid_zs1_inv, dim=-1).mean().item()
         
                     # Negative match similarity via random batch permutation
-                    perm_idx = torch.randperm(valid_count, device=valid_zs0.device)
-                    neg_cos = torch.nn.functional.cosine_similarity(valid_zs0, valid_zs1[perm_idx], dim=-1).mean().item()
+                    perm_idx = torch.randperm(valid_count, device=valid_zs0_inv.device)
+                    neg_cos = torch.nn.functional.cosine_similarity(valid_zs0_inv, valid_zs1_inv[perm_idx], dim=-1).mean().item()
 
                     # Pairs eulcidean distances
-                    d_pos    = ((valid_zs0 - valid_zs1)**2).mean(dim=-1)
-                    d_neg    = ((valid_zs0 - valid_zs1[perm_idx])**2).mean(dim=-1)
+                    d_pos    = ((valid_zs0_inv - valid_zs1_inv)**2).mean(dim=-1)
+                    d_neg    = ((valid_zs0_inv - valid_zs1_inv[perm_idx])**2).mean(dim=-1)
 
                     pos_dist        = d_pos.mean().item()
                     neg_dist        = d_neg.mean().item()
                     pos_dist_std    = d_pos.std().item()
                     neg_dist_std    = d_neg.std().item()  
 
-                    spectrum        = self._compute_variance_spectrum(valid_zs0)
+                    spectrum        = self._compute_variance_spectrum(valid_zs0_inv)
                 else:
                     pos_cos         = 0.0
                     neg_cos         = 0.0
@@ -225,14 +205,12 @@ class ImageFeaturesPipeline:
             log_result = {
                 "loss_total": round(loss.item(), 5),
                 "loss_sim": round(loss_sim.item(), 5),
-                "loss_corner": round(loss_corner.item(), 5),
                 "loss_ssl": round(loss_ssl.item(), 5),
 
                 "z_mag": round(z_mag, 5),   
                 "z_std": round(z_std, 5),
 
-                "z_proj_mag": round(z_proj_mag, 5),   
-                "z_proj_std": round(z_proj_std, 5), 
+
 
                 "pos_cos": round(pos_cos, 5),
                 "neg_cos": round(neg_cos, 5),
@@ -243,6 +221,7 @@ class ImageFeaturesPipeline:
                 "pos_dist_std": round(pos_dist_std, 5),
                 "neg_dist_std": round(neg_dist_std, 5),
 
+                **self._get_keypoint_metrics(d0, z0_targets)
                 **spectrum,
 
                 "valid_ratio": round(valid_ratio, 3),
@@ -252,6 +231,8 @@ class ImageFeaturesPipeline:
             log_result = None
 
         return log_result
+
+
 
 
     def _sample_matching_features(self, z0, z1, M, num_points):
@@ -279,7 +260,7 @@ class ImageFeaturesPipeline:
         # 5. Mask out points that landed outside valid normalized image frame [-1, 1]
         valid_mask = (p1[:, :, 0].abs() <= 1.0) & (p1[:, :, 1].abs() <= 1.0) # (B, K)
 
-        return feat0, feat1, valid_mask
+        return feat0, feat1, valid_mask, p0, p1
 
 
     def _compute_variance_spectrum(self, z):
@@ -322,59 +303,92 @@ class ImageFeaturesPipeline:
             "exp_var_3s": get_n_features(0.997)   # 99.7% variance
         }
 
+    @torch.no_grad()
+    def _get_keypoint_metrics(self, logits, targets):
+        probs = logits.sigmoid()
+        preds = probs > 0.5
 
-    def _corner_response_loss(self, z, eps=1e-6):
+        valid = targets != 0.5
+        gt_pos = targets == 1.0
+        gt_neg = targets == 0.0
+
+        tp = (preds & gt_pos & valid).sum()
+        fp = (preds & gt_neg & valid).sum()
+        fn = (~preds & gt_pos & valid).sum()
+        tn = (~preds & gt_neg & valid).sum()
+
+        eps = 1e-8
+
+        precision = tp / (tp + fp + eps)
+        recall = tp / (tp + fn + eps)
+        f1 = 2 * precision * recall / (precision + recall + eps)
+        accuracy = (tp + tn) / (tp + tn + fp + fn + eps)
+
+        return {
+            "accuracy": accuracy.item(),
+            "precision": precision.item(),
+            "recall": recall.item(),
+            "f1": f1.item(),
+            "positive_rate": preds.float().mean().item(),
+            "target_positive_rate": gt_pos.sum().float().div(valid.sum().clamp_min(1)).item(),
+            "mean_probability": probs.mean().item(),
+        }
+
+
+    def _get_distinctiveness_indices(self, z, num_points):
         """
-        z: (B, C, H, W)
+        Args:
+            z: (B, C, H, W) feature tensor
 
-        Encourages balanced spatial variation in feature space.
-        Returns scalar loss to minimize.
+        Returns:
+            pos_points: (B, 1, H, W) binary mask
+            neg_points: (B, 1, H, W) binary mask
         """
+        B, C, H, W = z.shape
+        N = num_points
 
-        # Spatial derivatives (central differences)
-        dx = z[:, :, :, 2:] - z[:, :, :, :-2]
-        dy = z[:, :, 2:, :] - z[:, :, :-2, :]
+        # 7x7 Laplacian of Gaussian kernel
+        log_kernel = torch.tensor([
+            [0,  0,  1,  1,  1,  0,  0],
+            [0,  1,  2,  2,  2,  1,  0],
+            [1,  2,  3,  3,  3,  2,  1],
+            [1,  2,  3, -48, 3,  2,  1],
+            [1,  2,  3,  3,  3,  2,  1],
+            [0,  1,  2,  2,  2,  1,  0],
+            [0,  0,  1,  1,  1,  0,  0],
+        ], device=z.device, dtype=z.dtype)
 
-        # Align spatial dimensions
-        dx = dx[:, :, 1:-1, :]
-        dy = dy[:, :, :, 1:-1]
+        log_kernel = log_kernel / log_kernel.abs().sum()
+        log_kernel = log_kernel.view(1, 1, 7, 7).expand(C, 1, 7, 7)
 
-        # Structure tensor (mean across feature channels)
-        Jxx = (dx * dx).sum(dim=1)
-        Jyy = (dy * dy).sum(dim=1)
-        Jxy = (dx * dy).sum(dim=1)
+        # LoG response independently for each feature channel
+        response = torch.nn.functional.conv2d(z, log_kernel, padding=3, groups=C)
 
-        # Local spatial aggregation 
-        Jxx = torch.nn.functional.avg_pool2d(Jxx, 3, stride=1, padding=1)
-        Jyy = torch.nn.functional.avg_pool2d(Jyy, 3, stride=1, padding=1)
-        Jxy = torch.nn.functional.avg_pool2d(Jxy, 3, stride=1, padding=1)
+        # Pixel-level distinctiveness energy
+        energy = response.square().mean(dim=1)
 
-        det = Jxx * Jyy - Jxy.square()
-        trace = Jxx + Jyy
+        # Top N most distinctive pixels per batch item
+        pos_indices = energy.flatten(1).topk(N, dim=1).indices
 
-        # Shi-Tomasi / Harris-inspired response
-        response = det / (trace + eps)
+        pos_points = torch.zeros(B, H * W, device=z.device, dtype=torch.bool)
+        pos_points.scatter_(1, pos_indices, True)
 
-        # Maximize corner response
-        return -response.mean()
+        # Random offsets in a 7x7 neighborhood [-2, 2]
+        offsets = torch.randint(-2, 3, (B, N, 2), device=z.device)
 
+        pos_y = pos_indices // W
+        pos_x = pos_indices % W
 
-    def _multiscale_feature_corner_loss(self, z, num_scales=4, eps=1e-6):
-        """
-        z: (B, C, H, W)
+        neg_y = (pos_y + offsets[..., 0]).clamp(0, H - 1)
+        neg_x = (pos_x + offsets[..., 1]).clamp(0, W - 1)
 
-        Multi-scale feature-space corner regularization.
-        """
-        # Normalize descriptor magnitude once
-        z = torch.nn.functional.normalize(z, p=2, dim=1, eps=eps)
+        neg_indices = neg_y * W + neg_x 
 
-        loss = 0.0
+        neg_points = torch.zeros(B, H * W, device=z.device, dtype=torch.bool)
+        neg_points.scatter_(1, neg_indices, True)
 
-        for scale in range(num_scales):
+        # Reshape into spatial masks
+        pos_points = pos_points.view(B, 1, H, W)
+        neg_points = neg_points.view(B, 1, H, W)
 
-            loss = loss + self._corner_response_loss(z, eps)
-
-            if scale < num_scales - 1:
-                z = torch.nn.functional.avg_pool2d(z, kernel_size=2, stride=2)
-
-        return loss / num_scales
+        return pos_points, neg_points
