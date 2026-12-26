@@ -328,13 +328,13 @@ class ImageFeaturesPipeline:
         accuracy = (tp + tn) / (tp + tn + fp + fn + eps)
 
         return {
-            "kp_accuracy": accuracy.item(),
-            "kp_precision": precision.item(),
-            "kp_recall": recall.item(),
-            "kp_f1": f1.item(),
-            "kp_positive_rate": preds.float().mean().item(),
-            "kp_target_positive_rate": gt_pos.sum().float().div(valid.sum().clamp_min(1)).item(),
-            "kp_mean_probability": probs.mean().item(),
+            "kp_accuracy": round(accuracy.item(), 5),
+            "kp_precision": round(precision.item(), 5),
+            "kp_recall": round(recall.item(), 5),
+            "kp_f1": round(f1.item(), 5),
+            "kp_positive_rate": round(preds.float().mean().item(), 5),
+            "kp_target_positive_rate": round(gt_pos.sum().float().div(valid.sum().clamp_min(1)).item(), 5),
+            "kp_mean_probability": round(probs.mean().item(), 5),
         }
 
 
