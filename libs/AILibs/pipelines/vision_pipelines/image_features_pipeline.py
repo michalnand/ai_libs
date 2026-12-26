@@ -139,8 +139,8 @@ class ImageFeaturesPipeline:
        
         # keypoints prediciton loss
         # select most distinctive points as good targets    
-        _, z0_pos, z0_neg = self._get_distinctiveness_indices(z0, 4)
-        _, z1_pos, z1_neg = self._get_distinctiveness_indices(z1, 4)
+        _, z0_pos, z0_neg = self._get_distinctiveness_indices(z0)
+        _, z1_pos, z1_neg = self._get_distinctiveness_indices(z1)
 
         z0_targets = 0.5 + 0.5 * (z0_pos.float() - z0_neg.float())
         z1_targets = 0.5 + 0.5 * (z1_pos.float() - z1_neg.float())
@@ -339,7 +339,7 @@ class ImageFeaturesPipeline:
         }
 
 
-    def _get_distinctiveness_indices(se, 4lf, z, radius=4):
+    def _get_distinctiveness_indices(self, z, radius=4):
         """
         Args:
             z: (B, C, H, W) feature tensor
