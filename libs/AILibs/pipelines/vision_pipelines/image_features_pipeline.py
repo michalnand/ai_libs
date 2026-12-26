@@ -208,6 +208,7 @@ class ImageFeaturesPipeline:
             log_result = {
                 "loss_total": round(loss.item(), 5),
                 "loss_sim": round(loss_sim.item(), 5),
+                "loss_keypoints" : round(loss_keypoints.item(), 5),
                 "loss_ssl": round(loss_ssl.item(), 5),
 
                 "z_mag": round(z_mag, 5),   
