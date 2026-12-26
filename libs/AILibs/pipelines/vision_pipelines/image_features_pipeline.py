@@ -139,12 +139,16 @@ class ImageFeaturesPipeline:
        
         # keypoints prediciton loss
         # select most distinctive points as good targets
-        with torch.no_grad:
-            z0_pos, z0_neg = self._get_distinctiveness_indices(z0, self.num_points)
-            z1_pos, z1_neg = self._get_distinctiveness_indices(z1, self.num_points)
+        z0_pos, z0_neg = self._get_distinctiveness_indices(z0, self.num_points)
+        z1_pos, z1_neg = self._get_distinctiveness_indices(z1, self.num_points)
 
-            z0_targets = 0.5 + 0.5 * (z0_pos.float() - z0_neg.float())
-            z1_targets = 0.5 + 0.5 * (z1_pos.float() - z1_neg.float())
+        z0_targets = 0.5 + 0.5 * (z0_pos.float() - z0_neg.float())
+        z1_targets = 0.5 + 0.5 * (z1_pos.float() - z1_neg.float())
+
+        z0_targets = z0_targets.detach()
+        z1_targets = z1_targets.detach()
+
+        print("KP = ", d0.shape, z0_targets.shape, d1.shape, z1_targets.shape)
 
         loss_func = torch.nn.BCEWithLogitsLoss()
         loss_keypoints = loss_func(d0, z0_targets) + loss_func(d1, z1_targets)
