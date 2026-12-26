@@ -144,7 +144,7 @@ class ImageFeaturesPipeline:
         z0_candidates_mask = z0_candidates_mask.squeeze(1)
 
 
-        kp0_mask, kp1_mask = self._select_matching_keypoints(z0, z1, z0_candidates_mask, M, p=0.15, min_similarity=0.0, eps=1e-8)
+        kp0_mask, kp1_mask = self._select_matching_keypoints(z0, z1, z0_candidates_mask, M.to(self.device), p=0.15, min_similarity=0.0, eps=1e-8)
 
         
         kp0_mask_blur = self._gaussian_blur_mask(kp0_mask).detach()
