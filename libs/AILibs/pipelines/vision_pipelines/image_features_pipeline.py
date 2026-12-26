@@ -138,9 +138,9 @@ class ImageFeaturesPipeline:
 
        
         # keypoints prediciton loss
-        # select most distinctive points as good targets
-        z0_pos, z0_neg = self._get_distinctiveness_indices(z0, self.num_points)
-        z1_pos, z1_neg = self._get_distinctiveness_indices(z1, self.num_points)
+        # select most distinctive points as good targets    
+        z0_pos, z0_neg = self._get_distinctiveness_indices(z0)
+        z1_pos, z1_neg = self._get_distinctiveness_indices(z1)
 
         z0_targets = 0.5 + 0.5 * (z0_pos.float() - z0_neg.float())
         z1_targets = 0.5 + 0.5 * (z1_pos.float() - z1_neg.float())
@@ -339,7 +339,7 @@ class ImageFeaturesPipeline:
         }
 
 
-    def _get_distinctiveness_indices(self, z, num_points):
+    def _get_distinctiveness_indices(self, z, radius=3):
         """
         Args:
             z: (B, C, H, W) feature tensor
@@ -349,7 +349,6 @@ class ImageFeaturesPipeline:
             neg_points: (B, 1, H, W) binary mask
         """
         B, C, H, W = z.shape
-        N = num_points
 
         # 7x7 Laplacian of Gaussian kernel
         log_kernel = torch.tensor([
@@ -369,30 +368,34 @@ class ImageFeaturesPipeline:
         response = torch.nn.functional.conv2d(z, log_kernel, padding=3, groups=C)
 
         # Pixel-level distinctiveness energy
-        energy = response.square().mean(dim=1)
+        energy = response.square().mean(dim=1, keepdim=True)
 
-        # Top N most distinctive pixels per batch item
-        pos_indices = energy.flatten(1).topk(N, dim=1).indices
+        # Non-maximum suppression
+        local_max = torch.nn.functional.max_pool2d(energy, kernel_size=2 * radius + 1, stride=1, padding=radius)
 
-        pos_points = torch.zeros(B, H * W, device=z.device, dtype=torch.bool)
-        pos_points.scatter_(1, pos_indices, True)
+        pos_points = (energy >= local_max) & (energy > 0)
 
-        # Random offsets in a 7x7 neighborhood [-2, 2]
-        offsets = torch.randint(-2, 3, (B, N, 2), device=z.device)
+        # Sample random negatives in a 7x7 neighborhood around positives
+        pos_indices = pos_points[:, 0].flatten(1).nonzero(as_tuple=True)
 
-        pos_y = pos_indices // W
-        pos_x = pos_indices % W
+        # Convert flattened indices to spatial coordinates
+        batch_indices, flat_indices = pos_indices
 
-        neg_y = (pos_y + offsets[..., 0]).clamp(0, H - 1)
-        neg_x = (pos_x + offsets[..., 1]).clamp(0, W - 1)
+        pos_y = flat_indices // W
+        pos_x = flat_indices % W
 
-        neg_indices = neg_y * W + neg_x 
+        # Random offsets in [-3, 3]
+        offsets = torch.randint(-3, 4, (len(batch_indices), 2), device=z.device)
+
+        neg_y = (pos_y + offsets[:, 0]).clamp(0, H - 1)
+        neg_x = (pos_x + offsets[:, 1]).clamp(0, W - 1)
 
         neg_points = torch.zeros(B, H * W, device=z.device, dtype=torch.bool)
-        neg_points.scatter_(1, neg_indices, True)
 
-        # Reshape into spatial masks
-        pos_points = pos_points.view(B, 1, H, W)
+        neg_indices = batch_indices * (H * W) + neg_y * W + neg_x
+
+        neg_points.flatten().scatter_(0, neg_indices, True)
+
         neg_points = neg_points.view(B, 1, H, W)
 
-        return pos_points, neg_points
+        return energy, pos_points, neg_points
