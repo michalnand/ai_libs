@@ -139,18 +139,17 @@ class ImageFeaturesPipeline:
        
         # keypoints prediciton loss
         # select most distinctive points as good targets    
-        _, z0_pos, z0_neg = self._get_distinctiveness_indices(z0)
-        _, z1_pos, z1_neg = self._get_distinctiveness_indices(z1)
+        _, z0_candidates_mask, _ = self._get_distinctiveness_indices(z0)
 
-        z0_targets = 0.5 + 0.5 * (z0_pos.float() - z0_neg.float())
-        z1_targets = 0.5 + 0.5 * (z1_pos.float() - z1_neg.float())
 
-        z0_targets = z0_targets.detach()
-        z1_targets = z1_targets.detach()
+        kp0_mask, kp1_mask = self._select_matching_keypoints(z0, z1, z0_candidates_mask, M, p=0.15, min_similarity=0.0, eps=1e-8)
 
+        
+        kp0_mask_blur = self._gaussian_blur_mask(kp0_mask).detach()
+        kp1_mask_blur = self._gaussian_blur_mask(kp1_mask).detach()
 
         loss_func = torch.nn.BCEWithLogitsLoss()
-        loss_keypoints = loss_func(d0, z0_targets) + loss_func(d1, z1_targets)
+        loss_keypoints = loss_func(d0, kp0_mask_blur) + loss_func(d1, kp1_mask_blur)
 
 
         # self supervised regularization
@@ -214,8 +213,6 @@ class ImageFeaturesPipeline:
                 "z_mag": round(z_mag, 5),   
                 "z_std": round(z_std, 5),
 
-
-
                 "pos_cos": round(pos_cos, 5),
                 "neg_cos": round(neg_cos, 5),
 
@@ -225,7 +222,7 @@ class ImageFeaturesPipeline:
                 "pos_dist_std": round(pos_dist_std, 5),
                 "neg_dist_std": round(neg_dist_std, 5),
 
-                **self._get_keypoint_metrics(d0, z0_targets),
+                **self._get_keypoint_metrics(d0, kp0_mask),
                 **spectrum,
 
                 "valid_ratio": round(valid_ratio, 3),
@@ -399,3 +396,149 @@ class ImageFeaturesPipeline:
         neg_points = neg_points.view(B, 1, H, W)
 
         return energy, pos_points, neg_points
+
+
+    
+
+    def _select_matching_keypoints(self, z0, z1, z0_candidates_mask, M, p=0.15, min_similarity=0.0, eps=1e-8):
+        """
+        Global top-p selection across the entire batch.
+
+        Returns:
+            mask0, mask1: (B, H, W) boolean masks.
+        """
+
+        B, C, H, W = z0.shape
+        device = z0.device
+
+        mask0 = torch.zeros((B, H, W), dtype=torch.bool, device=device)
+        mask1 = torch.zeros_like(mask0)
+
+        # Candidate coordinates: (N, 3) -> batch, y, x
+        coords = z0_candidates_mask.nonzero(as_tuple=False)
+
+        if coords.shape[0] == 0:
+            return mask0, mask1
+
+        batch_idx, y0, x0 = coords.unbind(dim=1)
+
+        # Convert pixel coordinates to normalized coordinates
+        x_norm = 2.0 * (x0.float() + 0.5) / W - 1.0
+        y_norm = 2.0 * (y0.float() + 0.5) / H - 1.0
+
+        points = torch.stack([x_norm, y_norm, torch.ones_like(x_norm)], dim=-1)
+
+        # Apply homography independently to each candidate
+        M_candidates = M[batch_idx]
+
+        points_b_h = torch.bmm(M_candidates, points.unsqueeze(-1)).squeeze(-1)
+
+        w_h = points_b_h[:, 2]
+
+        valid = w_h.abs() > eps
+
+        safe_w = torch.where(valid, w_h, torch.ones_like(w_h))
+
+        points_b = points_b_h[:, :2] / safe_w.unsqueeze(-1)
+
+        valid &= (
+            (points_b[:, 0] >= -1.0) &
+            (points_b[:, 0] <= 1.0) &
+            (points_b[:, 1] >= -1.0) &
+            (points_b[:, 1] <= 1.0)
+        )
+
+        if not valid.any():
+            return mask0, mask1
+
+        # Keep geometrically valid candidates
+        batch_idx = batch_idx[valid]
+        y0 = y0[valid]
+        x0 = x0[valid]
+        points = points[valid]
+        points_b = points_b[valid]
+
+        # Sample corresponding descriptors
+        grid_a = points[:, :2].view(1, -1, 1, 2)
+        grid_b = points_b.view(1, -1, 1, 2)
+
+        # Group sampling by batch item
+        # (simple implementation: sample each candidate using its batch index)
+        feat_a = torch.nn.functional.grid_sample(
+            z0,
+            grid_a.expand(B, -1, -1, -1),
+            align_corners=False,
+            mode="bilinear",
+            padding_mode="zeros",
+        )
+
+        feat_b = torch.nn.functional.grid_sample(
+            z1,
+            grid_b.expand(B, -1, -1, -1),
+            align_corners=False,
+            mode="bilinear",
+            padding_mode="zeros",
+        )
+
+        # Select the descriptor belonging to each candidate's image
+        candidate_idx = torch.arange(batch_idx.numel(), device=device)
+
+        feat_a = feat_a[batch_idx, :, candidate_idx, 0]
+
+        feat_b = feat_b[batch_idx, :, candidate_idx, 0]
+
+        # Cosine similarity
+        similarity = torch.nn.functional.cosine_similarity(feat_a, feat_b, dim=1, eps=eps)
+
+        # Reject low-quality matches
+        good = similarity > min_similarity
+
+        if not good.any():
+            return mask0, mask1
+
+        batch_idx = batch_idx[good]
+        y0 = y0[good]
+        x0 = x0[good]
+        points_b = points_b[good]
+        similarity = similarity[good]
+
+        # Global top-p selection
+        k = max(1, int(similarity.numel() * p))
+        k = min(k, similarity.numel())
+
+        selected = torch.topk(similarity, k=k, largest=True).indices
+
+        batch_idx = batch_idx[selected]
+        y0 = y0[selected]
+        x0 = x0[selected]
+        points_b = points_b[selected]
+
+        # Construct mask in A
+        mask0[batch_idx, y0, x0] = True
+
+        # Project selected locations into B
+        x1 = torch.round((points_b[:, 0] + 1) * W / 2 - 0.5).long()
+
+        y1 = torch.round((points_b[:, 1] + 1) * H / 2 - 0.5).long()
+
+        valid_pixels = ((x1 >= 0) & (x1 < W) & (y1 >= 0) & (y1 < H))
+
+        mask1[
+            batch_idx[valid_pixels],
+            y1[valid_pixels],
+            x1[valid_pixels],
+        ] = True
+
+        return mask0, mask1
+
+
+    def _gaussian_blur_mask(self, mask, sigma=1.5):
+        radius = int(3 * sigma)
+        x = torch.arange(-radius, radius + 1, device=mask.device)
+        kernel = torch.exp(-0.5 * (x.float() / sigma) ** 2)
+        kernel /= kernel.sum()
+
+        kernel2d = torch.outer(kernel, kernel)
+        kernel2d = kernel2d[None, None]
+
+        return torch.nn.functional.conv2d(mask.float().unsqueeze(1), kernel2d, padding=radius).squeeze(1)
