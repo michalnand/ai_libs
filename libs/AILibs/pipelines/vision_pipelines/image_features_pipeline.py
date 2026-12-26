@@ -148,7 +148,6 @@ class ImageFeaturesPipeline:
         z0_targets = z0_targets.detach()
         z1_targets = z1_targets.detach()
 
-        print("KP = ", d0.shape, z0_targets.shape, d1.shape, z1_targets.shape)
 
         loss_func = torch.nn.BCEWithLogitsLoss()
         loss_keypoints = loss_func(d0, z0_targets) + loss_func(d1, z1_targets)
@@ -225,7 +224,7 @@ class ImageFeaturesPipeline:
                 "pos_dist_std": round(pos_dist_std, 5),
                 "neg_dist_std": round(neg_dist_std, 5),
 
-                **self._get_keypoint_metrics(d0, z0_targets)
+                **self._get_keypoint_metrics(d0, z0_targets),
                 **spectrum,
 
                 "valid_ratio": round(valid_ratio, 3),
@@ -329,13 +328,13 @@ class ImageFeaturesPipeline:
         accuracy = (tp + tn) / (tp + tn + fp + fn + eps)
 
         return {
-            "accuracy": accuracy.item(),
-            "precision": precision.item(),
-            "recall": recall.item(),
-            "f1": f1.item(),
-            "positive_rate": preds.float().mean().item(),
-            "target_positive_rate": gt_pos.sum().float().div(valid.sum().clamp_min(1)).item(),
-            "mean_probability": probs.mean().item(),
+            "kp_accuracy": accuracy.item(),
+            "kp_precision": precision.item(),
+            "kp_recall": recall.item(),
+            "kp_f1": f1.item(),
+            "kp_positive_rate": preds.float().mean().item(),
+            "kp_target_positive_rate": gt_pos.sum().float().div(valid.sum().clamp_min(1)).item(),
+            "kp_mean_probability": probs.mean().item(),
         }
 
 
