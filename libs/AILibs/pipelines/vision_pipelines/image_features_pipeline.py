@@ -214,7 +214,7 @@ class ImageFeaturesPipeline:
 
                 **z_features_metrics,
                 **kp_features_metrics,
-                **self._get_keypoint_metrics(ka, kp_a_pos, kp_a_neg),
+                **self._get_keypoint_metrics(ka, kp_a_pos_blurr, kp_a_neg_blurr),
 
                 "valid_ratio": round(valid_ratio, 3),
                 "valid_count": round(valid_count, 3),
