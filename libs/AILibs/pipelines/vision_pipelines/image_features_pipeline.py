@@ -166,6 +166,11 @@ class ImageFeaturesPipeline:
         kp_b_neg_blurr = self._blurr_mask(kp_b_neg, sigma=sigma_boundary).detach()
 
 
+        print(ka.shape, kp_a_pos.shape, kp_a_neg.shape, kp_a_pos_blurr.shape, kp_a_neg_blurr.shape)
+        print(kb.shape, kp_b_pos.shape, kp_b_neg.shape, kp_b_pos_blurr.shape, kp_b_neg_blurr.shape)
+        print("\n\n")
+
+
         # keypoints loss, masked binary cross entropy 
         bce_a_pos = torch.nn.functional.binary_cross_entropy_with_logits(ka, kp_a_pos_blurr, reduction='none')
         bce_a_neg = torch.nn.functional.binary_cross_entropy_with_logits(ka, torch.zeros_like(kp_a_neg_blurr), reduction='none')
@@ -175,7 +180,7 @@ class ImageFeaturesPipeline:
 
         loss_kp_pos = (bce_a_pos * (kp_a_pos_blurr > 0)).mean()
         loss_kp_pos += (bce_b_pos * (kp_b_pos_blurr > 0)).mean()
-            
+
         loss_kp_neg = (bce_a_neg * (kp_a_neg_blurr > 0)).mean()
         loss_kp_neg += (bce_b_neg * (kp_b_neg_blurr > 0)).mean()
 
