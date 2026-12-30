@@ -173,13 +173,11 @@ class ImageFeaturesPipeline:
         bce_b_pos = torch.nn.functional.binary_cross_entropy_with_logits(kb, kp_b_pos_blurr, reduction='none')
         bce_b_neg = torch.nn.functional.binary_cross_entropy_with_logits(kb, torch.zeros_like(kp_b_neg_blurr), reduction='none')
 
-        loss_kp_pos = (bce_a_pos * (kp_a_pos_blurr > 0)).sum() / (kp_a_pos_blurr > 0).sum().clamp(min=1)
-        loss_kp_pos += (bce_b_pos * (kp_b_pos_blurr > 0)).sum() / (kp_b_pos_blurr > 0).sum().clamp(min=1)
-        loss_kp_pos *= 0.5
-
-        loss_kp_neg = (bce_a_neg * (kp_a_neg_blurr > 0)).sum() / (kp_a_neg_blurr > 0).sum().clamp(min=1)
-        loss_kp_neg += (bce_b_neg * (kp_b_neg_blurr > 0)).sum() / (kp_b_neg_blurr > 0).sum().clamp(min=1)
-        loss_kp_neg *= 0.5
+        loss_kp_pos = (bce_a_pos * (kp_a_pos_blurr > 0)).mean()
+        loss_kp_pos += (bce_b_pos * (kp_b_pos_blurr > 0)).mean()
+            
+        loss_kp_neg = (bce_a_neg * (kp_a_neg_blurr > 0)).mean()
+        loss_kp_neg += (bce_b_neg * (kp_b_neg_blurr > 0)).mean()
 
         loss_kp = loss_kp_pos + loss_kp_neg
 
