@@ -148,15 +148,22 @@ class ImageFeaturesPipeline:
         # so far we are not using za_c, zb_c -> they can be used in another regularization and matching
         za_c, zb_c, idx_a, idx_b = self._sample_candidate_corresponding_points(za, zb, ca_mask, M, self.kp_candidates_ratio)
 
-        kp_a_pos, kp_a_neg = self._create_keypoints_mask(idx_a, za.shape[0], za.shape[2], za.shape[3])
-        kp_b_pos, kp_b_neg = self._create_keypoints_mask(idx_b, zb.shape[0], zb.shape[2], zb.shape[3])
+
+        sigma_boundary = 1.5
+
+        kp_a_pos = self._create_keypoints_mask(idx_a, za.shape[0], za.shape[2], za.shape[3])
+        kp_b_pos = self._create_keypoints_mask(idx_b, zb.shape[0], zb.shape[2], zb.shape[3])
+
+        kp_a_neg = self._create_negative_keypoints_mask(kp_a_pos, boundary=int((6 * sigma_boundary + 1)/2), num_points_ratio=8)
+        kp_b_neg = self._create_negative_keypoints_mask(kp_b_pos, boundary=int((6 * sigma_boundary + 1)/2), num_points_ratio=8)
+
 
         # for keypoints we used blurred mask for smooth gradient
-        kp_a_pos_blurr = self._blurr_mask(kp_a_pos, sigma=1.5).detach()
-        kp_a_neg_blurr = self._blurr_mask(kp_a_neg, sigma=1.5).detach()
+        kp_a_pos_blurr = self._blurr_mask(kp_a_pos, sigma=sigma_boundary).detach()
+        kp_a_neg_blurr = self._blurr_mask(kp_a_neg, sigma=sigma_boundary).detach()
 
-        kp_b_pos_blurr = self._blurr_mask(kp_b_pos, sigma=1.5).detach()
-        kp_b_neg_blurr = self._blurr_mask(kp_b_neg, sigma=1.5).detach()
+        kp_b_pos_blurr = self._blurr_mask(kp_b_pos, sigma=sigma_boundary).detach()
+        kp_b_neg_blurr = self._blurr_mask(kp_b_neg, sigma=sigma_boundary).detach()
 
 
         # keypoints loss, masked binary cross entropy 
@@ -345,35 +352,97 @@ class ImageFeaturesPipeline:
         return feat0[selected], feat1[selected], idx0, idx1
 
 
-    def _create_keypoints_mask(self, Idx, batch_size, height, width, radius=3):
+    def _create_keypoints_mask(self, Idx, batch_size, height, width):
+        """
+        Creates binary positive keypoint mask.
+
+        Args:
+            Idx: (N, 3) containing (batch, y, x)
+
+        Returns:
+            kp_positive: (B, 1, H, W)
+        """
         device = Idx.device
 
-        kp_positive = torch.zeros((batch_size, 1, height, width), device=device)
-        kp_negative = torch.zeros_like(kp_positive)
+        kp_positive = torch.zeros(
+            (batch_size, 1, height, width),
+            device=device
+        )
 
         if Idx.shape[0] == 0:
-            return kp_positive, kp_negative
+            return kp_positive
 
         b, y, x = Idx.unbind(dim=1)
-
         kp_positive[b, 0, y, x] = 1
 
-        offsets = torch.randint(-radius, radius + 1, (Idx.shape[0], 2), device=device)
+        return kp_positive
 
-        same = (offsets == 0).all(dim=1)
-        offsets[same, 0] = 1
 
-        xn = x + offsets[:, 1]
-        yn = y + offsets[:, 0]
 
-        valid = (xn >= 0) & (xn < width) & (yn >= 0) & (yn < height)
+    def _create_negative_keypoints_mask(self, kp_positive, boundary, num_points_ratio):
+        """
+        negative keypoint sampling.
 
-        kp_negative[b[valid], 0, yn[valid], xn[valid]] = 1
+        Samples approximately N positive * num_points_ratio
+        negatives per image, outside the positive exclusion zones.
+        """
 
-        # Remove negative-positive collisions
-        kp_negative[kp_positive > 0] = 0
+        B, _, H, W = kp_positive.shape
+        device = kp_positive.device
 
-        return kp_positive, kp_negative
+        # Exclusion region around positive points
+        kernel_size = 2 * boundary + 1
+
+        exclusion = torch.nn.functional.max_pool2d(
+            kp_positive,
+            kernel_size=kernel_size,
+            stride=1,
+            padding=boundary
+        )
+
+        # Valid negative locations
+        valid = (exclusion == 0).flatten(1)
+
+        # Desired number of negatives per image
+        num_positive = kp_positive.flatten(1).sum(dim=1).long()
+        num_negative = torch.round(
+            num_positive.float() * num_points_ratio
+        ).long()
+
+        # Limit by available valid locations
+        num_available = valid.sum(dim=1)
+        num_negative = torch.minimum(num_negative, num_available)
+
+        # Random scores; invalid locations receive infinity
+        scores = torch.rand(
+            (B, H * W),
+            device=device
+        )
+
+        scores.masked_fill_(~valid, float('inf'))
+
+        # Random ranking independently for each image
+        order = scores.argsort(dim=1)
+
+        # Select first N locations per image
+        rank = torch.arange(H * W, device=device).unsqueeze(0)
+
+        selected = rank < num_negative.unsqueeze(1)
+
+        negative_flat = torch.zeros(
+            (B, H * W),
+            device=device,
+            dtype=kp_positive.dtype
+        )
+
+        negative_flat.scatter_(
+            1,
+            order,
+            selected.to(kp_positive.dtype)
+        )
+
+        return negative_flat.view(B, 1, H, W)
+
 
 
     def _blurr_mask(self, Kp, sigma=1.5):
