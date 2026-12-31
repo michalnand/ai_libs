@@ -167,7 +167,7 @@ class ImageFeaturesPipeline:
         kp_b_neg_blurr = self._blurr_mask(kp_b_neg, sigma=sigma_boundary).detach()
         '''
 
-        kp_a_pos_blurr = self._blurr_mask(ca_mask, sigma=sigma_boundary).detach()
+        kp_a_pos_blurr = self._blurr_mask(ca_mask.float(), sigma=sigma_boundary).detach()
         kp_a_neg_blurr = (kp_a_pos_blurr < 0.01).float()
 
 
