@@ -140,16 +140,17 @@ class ImageFeaturesPipeline:
         # self supervised regularization term, sigreg loss
         loss_ssl = self.ssl_loss_func(valid_za_s) + self.ssl_loss_func(valid_zb_s)
                 
-
+        sigma_boundary = 1.5
         # obtain sparse candidates, corners like points in feature space
         _, ca_mask, _ = self._get_distinctiveness_indices(za)
 
+        '''
         # select only top matching keypoints
         # so far we are not using za_c, zb_c -> they can be used in another regularization and matching
         za_c, zb_c, idx_a, idx_b = self._sample_candidate_corresponding_points(za, zb, ca_mask, M, self.kp_candidates_ratio)
 
 
-        sigma_boundary = 1.5
+        
 
         kp_a_pos = self._create_keypoints_mask(idx_a, za.shape[0], za.shape[2], za.shape[3])
         kp_b_pos = self._create_keypoints_mask(idx_b, zb.shape[0], zb.shape[2], zb.shape[3])
@@ -164,25 +165,25 @@ class ImageFeaturesPipeline:
 
         kp_b_pos_blurr = self._blurr_mask(kp_b_pos, sigma=sigma_boundary).detach()
         kp_b_neg_blurr = self._blurr_mask(kp_b_neg, sigma=sigma_boundary).detach()
+        '''
 
+        kp_a_pos_blurr = self._blurr_mask(ca_mask, sigma=sigma_boundary).detach()
+        kp_a_neg_blurr = (kp_a_pos_blurr < 0.01).float()
 
-        print(ka.shape, kp_a_pos.shape, kp_a_neg.shape, kp_a_pos_blurr.shape, kp_a_neg_blurr.shape)
-        print(kb.shape, kp_b_pos.shape, kp_b_neg.shape, kp_b_pos_blurr.shape, kp_b_neg_blurr.shape)
-        print("\n\n")
 
 
         # keypoints loss, masked binary cross entropy 
         bce_a_pos = torch.nn.functional.binary_cross_entropy_with_logits(ka, kp_a_pos_blurr, reduction='none')
         bce_a_neg = torch.nn.functional.binary_cross_entropy_with_logits(ka, torch.zeros_like(kp_a_neg_blurr), reduction='none')
 
-        bce_b_pos = torch.nn.functional.binary_cross_entropy_with_logits(kb, kp_b_pos_blurr, reduction='none')
-        bce_b_neg = torch.nn.functional.binary_cross_entropy_with_logits(kb, torch.zeros_like(kp_b_neg_blurr), reduction='none')
+        #bce_b_pos = torch.nn.functional.binary_cross_entropy_with_logits(kb, kp_b_pos_blurr, reduction='none')
+        #bce_b_neg = torch.nn.functional.binary_cross_entropy_with_logits(kb, torch.zeros_like(kp_b_neg_blurr), reduction='none')
 
         loss_kp_pos = (bce_a_pos * (kp_a_pos_blurr > 0)).mean()
-        loss_kp_pos += (bce_b_pos * (kp_b_pos_blurr > 0)).mean()
-
         loss_kp_neg = (bce_a_neg * (kp_a_neg_blurr > 0)).mean()
-        loss_kp_neg += (bce_b_neg * (kp_b_neg_blurr > 0)).mean()
+
+        #loss_kp_pos += (bce_b_pos * (kp_b_pos_blurr > 0)).mean()
+        #loss_kp_neg += (bce_b_neg * (kp_b_neg_blurr > 0)).mean()
 
         loss_kp = loss_kp_pos + loss_kp_neg
 
@@ -207,6 +208,7 @@ class ImageFeaturesPipeline:
                 else:
                     z_features_metrics = {}
 
+                '''
                 if za_c.shape[0] > 0 and za_c.shape[0] == zb_c.shape[0]:
                     kp_features_metrics = self._features_metrics(za_c, zb_c, "kp_z_")
                 else:
@@ -214,7 +216,7 @@ class ImageFeaturesPipeline:
 
                 kp_count = za_c.shape[0]
                 kp_ratio = kp_count/(za.shape[0]*za.shape[2]*za.shape[3])
-
+                '''
                 
             log_result = {
                 "loss_total": round(loss.item(), 5),
@@ -223,14 +225,14 @@ class ImageFeaturesPipeline:
                 "loss_ssl": round(loss_ssl.item(), 5),
 
                 **z_features_metrics,
-                **kp_features_metrics,
+                #**kp_features_metrics,
                 **self._get_keypoint_metrics(ka, kp_a_pos_blurr, kp_a_neg_blurr),
 
                 "valid_ratio": round(valid_ratio, 3),
                 "valid_count": round(valid_count, 3),
 
-                "kp_ratio": round(kp_ratio, 3),
-                "kp_count": round(kp_count, 3)
+                #"kp_ratio": round(kp_ratio, 3),
+                #"kp_count": round(kp_count, 3)
                 
             }   
         else:
