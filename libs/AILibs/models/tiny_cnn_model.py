@@ -83,15 +83,19 @@ class TinyCNNModel(torch.nn.Module):
         self.b2 = CNNBlock(128, 256, 128, 1)
         self.b3 = CNNBlock(128, 2*num_features, 2*num_features, 1)  
 
-        self.conv_out = torch.nn.Conv2d(2*num_features, num_features, kernel_size=1, stride=1, padding=0)
+        self.conv_out_z = torch.nn.Conv2d(2*num_features, num_features, kernel_size=1, stride=1, padding=0)
+        self.conv_out_d = torch.nn.Conv2d(2*num_features, 1, kernel_size=1, stride=1, padding=0)
 
         # Gain sqrt(2) because it feeds directly into SiLU
         torch.nn.init.orthogonal_(self.conv_in.weight, gain=math.sqrt(2))
         torch.nn.init.zeros_(self.conv_in.bias)
 
         # Gain 1.0 because this is a final projection layer mapping to the metric space
-        torch.nn.init.orthogonal_(self.conv_out.weight, gain=1.0)
-        torch.nn.init.zeros_(self.conv_out.bias)    
+        torch.nn.init.orthogonal_(self.conv_out_z.weight, gain=1.0)
+        torch.nn.init.zeros_(self.conv_out_z.bias)    
+
+        torch.nn.init.orthogonal_(self.conv_out_d.weight, gain=1.0)
+        torch.nn.init.zeros_(self.conv_out_d.bias)    
 
         if use_projector: 
             self.projector = torch.nn.Linear(num_features, 2*num_features, bias=False)
@@ -109,9 +113,10 @@ class TinyCNNModel(torch.nn.Module):
         y = self.b2(y)
         y = self.b3(y)
 
-        y = self.conv_out(y)
+        z = self.conv_out_z(y)
+        d = self.conv_out_d(y)
 
-        return y
+        return z, d
 
 
 
