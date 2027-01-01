@@ -139,54 +139,24 @@ class ImageFeaturesPipeline:
 
         # self supervised regularization term, sigreg loss
         loss_ssl = self.ssl_loss_func(valid_za_s) + self.ssl_loss_func(valid_zb_s)
-                
+
+
+
+        # keypoints loss
+
         sigma_boundary = 1.5
         # obtain sparse candidates, corners like points in feature space
-        _, ca_mask, _ = self._get_distinctiveness_indices(za)
+        _, candidates_mask, _ = self._get_distinctiveness_indices(za)
 
-        '''
-        # select only top matching keypoints
-        # so far we are not using za_c, zb_c -> they can be used in another regularization and matching
-        za_c, zb_c, idx_a, idx_b = self._sample_candidate_corresponding_points(za, zb, ca_mask, M, self.kp_candidates_ratio)
+        # filter only points with less correlations
+        kp_gt       = self._select_diverse_candidates(candidates_mask.float(), za).detach()
+        kp_gt_blurr = self._blurr_mask(kp_gt, sigma=sigma_boundary).detach()
 
 
+        loss_func   = torch.nn.BCEWithLogitsLoss()
+        loss_kp     = loss_func(ka, kp_gt_blurr)
         
-
-        kp_a_pos = self._create_keypoints_mask(idx_a, za.shape[0], za.shape[2], za.shape[3])
-        kp_b_pos = self._create_keypoints_mask(idx_b, zb.shape[0], zb.shape[2], zb.shape[3])
-
-        kp_a_neg = self._create_negative_keypoints_mask(kp_a_pos, boundary=int((6 * sigma_boundary + 1)/2), num_points_ratio=8)
-        kp_b_neg = self._create_negative_keypoints_mask(kp_b_pos, boundary=int((6 * sigma_boundary + 1)/2), num_points_ratio=8)
-
-
-        # for keypoints we used blurred mask for smooth gradient
-        kp_a_pos_blurr = self._blurr_mask(kp_a_pos, sigma=sigma_boundary).detach()
-        kp_a_neg_blurr = self._blurr_mask(kp_a_neg, sigma=sigma_boundary).detach()
-
-        kp_b_pos_blurr = self._blurr_mask(kp_b_pos, sigma=sigma_boundary).detach()
-        kp_b_neg_blurr = self._blurr_mask(kp_b_neg, sigma=sigma_boundary).detach()
-        '''
-
-        kp_a_pos_blurr = self._blurr_mask(ca_mask.float(), sigma=sigma_boundary).detach()
-        kp_a_neg_blurr = (kp_a_pos_blurr < 0.01).float()
-
-
-
-        # keypoints loss, masked binary cross entropy 
-        bce_a_pos = torch.nn.functional.binary_cross_entropy_with_logits(ka, kp_a_pos_blurr, reduction='none')
-        bce_a_neg = torch.nn.functional.binary_cross_entropy_with_logits(ka, torch.zeros_like(kp_a_neg_blurr), reduction='none')
-
-        #bce_b_pos = torch.nn.functional.binary_cross_entropy_with_logits(kb, kp_b_pos_blurr, reduction='none')
-        #bce_b_neg = torch.nn.functional.binary_cross_entropy_with_logits(kb, torch.zeros_like(kp_b_neg_blurr), reduction='none')
-
-        loss_kp_pos = (bce_a_pos * (kp_a_pos_blurr > 0)).mean()
-        loss_kp_neg = (bce_a_neg * (kp_a_neg_blurr > 0)).mean()
-
-        #loss_kp_pos += (bce_b_pos * (kp_b_pos_blurr > 0)).mean()
-        #loss_kp_neg += (bce_b_neg * (kp_b_neg_blurr > 0)).mean()
-
-        loss_kp = loss_kp_pos + loss_kp_neg
-
+        
 
         # final loss
         loss = self.w_sim * loss_sim + self.w_ssl * loss_ssl + self.w_kp * loss_kp
@@ -226,7 +196,7 @@ class ImageFeaturesPipeline:
 
                 **z_features_metrics,
                 #**kp_features_metrics,
-                **self._get_keypoint_metrics(ka, kp_a_pos_blurr, kp_a_neg_blurr),
+                **self._get_keypoint_metrics(ka, kp_gt),
 
                 "valid_ratio": round(valid_ratio, 3),
                 "valid_count": round(valid_count, 3),
@@ -270,184 +240,44 @@ class ImageFeaturesPipeline:
 
         return feat0, feat1, valid_mask, p0, p1
 
-
-
-    def _sample_candidate_corresponding_points(self, z0, z1, Ca, M, percentile):
-        # z0, z1 shape: (B, C, H, W)
-        # Ca shape: (B, 1, H, W)
-        B, C, H, W = z0.shape
-
-        # 1. Extract all candidate coordinates
-        coords = torch.nonzero(Ca[:, 0] > 0, as_tuple=False)
-
-        if coords.shape[0] == 0:
-            empty_features = z0.new_empty((0, C))
-            empty_indices = torch.empty((0, 3), device=z0.device, dtype=torch.long)
-            return empty_features, empty_features.clone(), empty_indices, empty_indices.clone()
-
-        batch_idx, y0, x0 = coords.unbind(dim=1)
-
-        # 2. Convert coordinates to normalized grid coordinates
-        p0 = torch.stack((2 * (x0.float() + 0.5) / W - 1, 2 * (y0.float() + 0.5) / H - 1), dim=1)
-
-        # 3. Apply homography
-        p0_hom = torch.cat((p0, torch.ones_like(p0[:, :1])), dim=1)
-        p1_hom = torch.bmm(M[batch_idx], p0_hom.unsqueeze(-1)).squeeze(-1)
-
-        denom = p1_hom[:, 2:3]
-        valid = denom.abs().squeeze(1) > 1e-8
-
-        p1 = p1_hom[:, :2] / torch.where(valid[:, None], denom, torch.ones_like(denom))
-
-        valid = valid & (p1.abs() <= 1.0).all(dim=1)
-
-        coords = coords[valid]
-        batch_idx = batch_idx[valid]
-        p0 = p0[valid]
-        p1 = p1[valid]
-
-        if coords.shape[0] == 0:
-            empty_features = z0.new_empty((0, C))
-            empty_indices = torch.empty((0, 3), device=z0.device, dtype=torch.long)
-            return empty_features, empty_features.clone(), empty_indices, empty_indices.clone()
-
-        # 4. Calculate candidate rank within each batch item
-        counts = torch.bincount(batch_idx, minlength=B)
-        rank = torch.arange(batch_idx.shape[0], device=z0.device) - torch.repeat_interleave(torch.cumsum(counts, dim=0) - counts, counts)
-
-        max_candidates = counts.max().item()
-
-        # 5. Construct padded sampling grids
-        grid0 = torch.full((B, 1, max_candidates, 2), 2.0, device=z0.device, dtype=z0.dtype)
-        grid1 = torch.full_like(grid0, 2.0)
-
-        grid0[batch_idx, 0, rank] = p0
-        grid1[batch_idx, 0, rank] = p1
-
-        # 6. Sample corresponding features
-        feat0 = torch.nn.functional.grid_sample(z0, grid0, align_corners=False)
-        feat1 = torch.nn.functional.grid_sample(z1, grid1, align_corners=False)
-
-        feat0 = feat0.permute(0, 2, 3, 1)[batch_idx, 0, rank]
-        feat1 = feat1.permute(0, 2, 3, 1)[batch_idx, 0, rank]
-
-        # 7. Calculate feature differences
-        errors = (feat0 - feat1).pow(2).mean(dim=1)
-
-        # 8. Sort candidates by error, independently within each batch item
-        order = torch.argsort(errors, stable=True)
-        order = order[torch.argsort(batch_idx[order], stable=True)]
-
-        sorted_batch = batch_idx[order]
-        sorted_counts = counts
-
-        sorted_rank = torch.arange(order.shape[0], device=z0.device) - (torch.cumsum(sorted_counts, dim=0) - sorted_counts)[sorted_batch]
-
-        num_keep = torch.ceil(sorted_counts.float() * percentile).long().clamp(min=1)
-        selected = order[sorted_rank < num_keep[sorted_batch]]
-
-        # 9. Construct corresponding integer pixel indices
-        idx0 = coords[selected]
-
-        x1 = torch.round((p1[selected, 0] + 1) * W / 2 - 0.5).long().clamp(0, W - 1)
-        y1 = torch.round((p1[selected, 1] + 1) * H / 2 - 0.5).long().clamp(0, H - 1)
-
-        idx1 = torch.stack((batch_idx[selected], y1, x1), dim=1)
-
-        return feat0[selected], feat1[selected], idx0, idx1
-
-
-    def _create_keypoints_mask(self, Idx, batch_size, height, width):
-        """
-        Creates binary positive keypoint mask.
-
-        Args:
-            Idx: (N, 3) containing (batch, y, x)
-
-        Returns:
-            kp_positive: (B, 1, H, W)
-        """
-        device = Idx.device
-
-        kp_positive = torch.zeros(
-            (batch_size, 1, height, width),
-            device=device
-        )
-
-        if Idx.shape[0] == 0:
-            return kp_positive
-
-        b, y, x = Idx.unbind(dim=1)
-        kp_positive[b, 0, y, x] = 1
-
-        return kp_positive
+   
 
 
 
-    def _create_negative_keypoints_mask(self, kp_positive, boundary, num_points_ratio):
-        """
-        negative keypoint sampling.
+    def _select_diverse_candidates(self, candidates_mask, z, p=10.0):
+        B, C, H, W = z.shape
+        device = z.device
 
-        Samples approximately N positive * num_points_ratio
-        negatives per image, outside the positive exclusion zones.
-        """
+        # 1. Extract sparse candidate positions across the entire batch
+        p_pos = torch.where(candidates_mask[:, 0] > 0.5)
 
-        B, _, H, W = kp_positive.shape
-        device = kp_positive.device
+        # Convert positions to flattened spatial indices
+        batch_idx = p_pos[0]
+        spatial_idx = p_pos[1] * W + p_pos[2]
 
-        # Exclusion region around positive points
-        kernel_size = 2 * boundary + 1
+        # 2. Extract only candidate features: (N, C)
+        z_selected = z.permute(0, 2, 3, 1)[batch_idx, p_pos[1], p_pos[2]]
 
-        exclusion = torch.nn.functional.max_pool2d(
-            kp_positive,
-            kernel_size=kernel_size,
-            stride=1,
-            padding=boundary
-        )
+        # 3. Normalize selected features only
+        z_selected = torch.nn.functional.normalize(z_selected, p=2, dim=1)
 
-        # Valid negative locations
-        valid = (exclusion == 0).flatten(1)
+        # 4. Pairwise cosine similarity across ALL candidates: (N, N)
+        similarity = z_selected @ z_selected.T
 
-        # Desired number of negatives per image
-        num_positive = kp_positive.flatten(1).sum(dim=1).long()
-        num_negative = torch.round(
-            num_positive.float() * num_points_ratio
-        ).long()
+        # 5. Average similarity to all other candidates
+        scores = (similarity.sum(dim=1) - 1.0) / max(z_selected.shape[0] - 1, 1)
 
-        # Limit by available valid locations
-        num_available = valid.sum(dim=1)
-        num_negative = torch.minimum(num_negative, num_available)
+        # 6. Select least correlated points
+        num_keep = max(1, round(z_selected.shape[0] * p / 100))
 
-        # Random scores; invalid locations receive infinity
-        scores = torch.rand(
-            (B, H * W),
-            device=device
-        )
+        selected = torch.topk(scores, k=num_keep, largest=False).indices
 
-        scores.masked_fill_(~valid, float('inf'))
+        # 7. Reconstruct binary mask
+        selected_mask = torch.zeros_like(candidates_mask)
 
-        # Random ranking independently for each image
-        order = scores.argsort(dim=1)
+        selected_mask[batch_idx[selected], 0, p_pos[1][selected], p_pos[2][selected]] = 1.0
 
-        # Select first N locations per image
-        rank = torch.arange(H * W, device=device).unsqueeze(0)
-
-        selected = rank < num_negative.unsqueeze(1)
-
-        negative_flat = torch.zeros(
-            (B, H * W),
-            device=device,
-            dtype=kp_positive.dtype
-        )
-
-        negative_flat.scatter_(
-            1,
-            order,
-            selected.to(kp_positive.dtype)
-        )
-
-        return negative_flat.view(B, 1, H, W)
-
+        return selected_mask
 
 
     def _blurr_mask(self, Kp, sigma=1.5):
