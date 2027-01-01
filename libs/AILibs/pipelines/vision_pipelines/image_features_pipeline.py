@@ -200,10 +200,6 @@ class ImageFeaturesPipeline:
 
                 "valid_ratio": round(valid_ratio, 3),
                 "valid_count": round(valid_count, 3),
-
-                #"kp_ratio": round(kp_ratio, 3),
-                #"kp_count": round(kp_count, 3)
-                
             }   
         else:
             log_result = None
@@ -258,9 +254,7 @@ class ImageFeaturesPipeline:
         # 2. Extract only candidate features: (N, C)
         z_selected = z.permute(0, 2, 3, 1)[batch_idx, p_pos[1], p_pos[2]]
 
-        # 3. Normalize selected features only
-        z_selected = torch.nn.functional.normalize(z_selected, p=2, dim=1)
-
+        
         # 4. Pairwise cosine similarity across ALL candidates: (N, N)
         similarity = z_selected @ z_selected.T
 
