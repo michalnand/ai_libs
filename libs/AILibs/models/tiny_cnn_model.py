@@ -6,12 +6,9 @@ class CNNBlock(torch.nn.Module):
     def __init__(self, in_ch, h_ch, out_ch, stride=1):
         super().__init__()
 
-        self.norm = torch.nn.BatchNorm2d(in_ch)
+        self.norm   = torch.nn.BatchNorm2d(in_ch)
 
-        # Spatial processing: one independent 3x3 filter per channel
         self.conv_0 = torch.nn.Conv2d(in_ch, h_ch, kernel_size=3, stride=stride, padding=1)
-
-        # Channel projection
         self.conv_1 = torch.nn.Conv2d(h_ch, out_ch, kernel_size=1, stride=1, padding=0)
         
         self.act = torch.nn.SiLU()
@@ -55,7 +52,7 @@ class FeatureStage(torch.nn.Module):
 
 
 class TinyCNNModel(torch.nn.Module):
-    def __init__(self, in_ch = 3, num_features = 128):
+    def __init__(self, in_ch = 3, num_features = 64):
         super().__init__()
 
         self.conv_in = torch.nn.Conv2d(in_ch, 32, kernel_size=3, stride=2, padding=1)
@@ -103,10 +100,11 @@ class TinyCNNModel(torch.nn.Module):
 
     def forward(self, x):
 
-        z_ = self.conv_in(x)
-        z_ = self.act(z_)
+        z_in = self.conv_in(x)
+        z_in = self.act(z_in)
 
-        z0 = self.b0(z_)
+        # features blocks
+        z0 = self.b0(z_in)
         z1 = self.b1(z0)
         z2 = self.b2(z1)
 
