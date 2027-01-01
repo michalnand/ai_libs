@@ -133,8 +133,13 @@ class TinyCNNModel(torch.nn.Module):
         z_all = self.act(z_all)
 
 
-        z = self.conv_out_z(z_all)
-        d = self.conv_out_d(z_all)
+        z = self.conv_out_z_0(z_all)
+        z = self.act(z)
+        z = self.conv_out_z_1(z)
+
+        d = self.conv_out_d_0(z_all)
+        d = self.act(d)
+        d = self.conv_out_d_1(d)    
 
         return z, d
 
