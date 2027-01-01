@@ -137,10 +137,7 @@ class ImageFeaturesPipeline:
         valid_za_s = za_s[valid_mask]
         valid_zb_s = zb_s[valid_mask]
 
-        # self supervised regularization term, sigreg loss
-        loss_ssl = self.ssl_loss_func(valid_za_s) + self.ssl_loss_func(valid_zb_s)
-
-
+       
 
         # keypoints loss
 
@@ -152,14 +149,15 @@ class ImageFeaturesPipeline:
         kp_gt, z_kp = self._select_diverse_candidates(candidates_mask.float(), za)
         
         kp_gt = kp_gt.detach()
-        z_kp  = z_kp.detach()
         kp_gt_blurr = self._blurr_mask(kp_gt, sigma=sigma_boundary).detach()
 
 
         loss_func   = torch.nn.BCEWithLogitsLoss()
         loss_kp     = loss_func(ka, kp_gt_blurr)
         
-
+        # self supervised regularization term, sigreg loss
+        loss_ssl = self.ssl_loss_func(valid_za_s) + self.ssl_loss_func(valid_zb_s) + self.ssl_loss_func(z_kp)
+        
 
         # final loss
         loss = self.w_sim * loss_sim + self.w_ssl * loss_ssl + self.w_kp * loss_kp
@@ -468,9 +466,9 @@ class ImageFeaturesPipeline:
         # SVD spectrum variance
         spectrum = self._compute_variance_spectrum(za, prefix)
 
-        result[prefix + "pos_cos"]  = round(pos_cos, 5)
-        result[prefix + "neg_cos"]  = round(neg_cos, 5)
-        result[prefix + "d_po"]    = round(d_pos, 5)
+        result[prefix + "cos_pos"]  = round(pos_cos, 5)
+        result[prefix + "cos_neg"]  = round(neg_cos, 5)
+        result[prefix + "d_pos"]    = round(d_pos, 5)
         result[prefix + "d_neg"]    = round(d_neg, 5)
         result[prefix + "spectrum"] = spectrum
 
