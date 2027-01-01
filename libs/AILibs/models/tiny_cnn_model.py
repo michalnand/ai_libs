@@ -81,7 +81,7 @@ class TinyCNNModel(torch.nn.Module):
         self.b0 = CNNBlock(32, 64,   32, 2)  
         self.b1 = CNNBlock(32, 64,   32, 2)
         self.b2 = CNNBlock(32, 128,  64, 1)
-        self.b3 = CNNBlock(32, 128,  64, 1)  
+        self.b3 = CNNBlock(64, 128,  64, 1) 
 
         self.conv_agg   = torch.nn.Conv2d(32 + 32 + 64 + 64, 2*num_features, kernel_size=3, stride=1, padding=1)
         self.conv_out_z = torch.nn.Conv2d(2*num_features, num_features, kernel_size=1, stride=1, padding=0)
