@@ -8,18 +8,15 @@ class CNNBlock(torch.nn.Module):
 
         self.norm = torch.nn.BatchNorm2d(in_ch)
 
-        # Channel expansion
-        self.conv_expand = torch.nn.Conv2d(in_ch, h_ch, kernel_size=1)
-
         # Spatial processing: one independent 3x3 filter per channel
-        self.conv_dw = torch.nn.Conv2d(h_ch, h_ch, kernel_size=3, stride=stride, padding=1, groups=h_ch)
+        self.conv_0 = torch.nn.Conv2d(in_ch, h_ch, kernel_size=3, stride=stride, padding=1)
 
         # Channel projection
-        self.conv_project = torch.nn.Conv2d(h_ch, out_ch, kernel_size=1)
+        self.conv_1 = torch.nn.Conv2d(h_ch, out_ch, kernel_size=1, stride=1, padding=0)
         
         self.act = torch.nn.SiLU()
 
-        # Residual shortcut
+        # Residual shortcut     
         if in_ch != out_ch or stride != 1:
             self.conv_bp = torch.nn.Conv2d(in_ch, out_ch, kernel_size=1, stride=stride)
         else:
@@ -29,13 +26,11 @@ class CNNBlock(torch.nn.Module):
     def forward(self, x):
         
         y   = self.norm(x)
-        y   = self.conv_expand(y)
+
+        y   = self.conv_0(y)
         y   = self.act(y)
 
-        y = self.conv_dw(y)
-        y = self.act(y)
-
-        y = self.conv_project(y)
+        y = self.conv_1(y)
         y = y + self.conv_bp(x)
 
         y = self.act(y)
