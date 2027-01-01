@@ -439,7 +439,7 @@ class ImageFeaturesPipeline:
 
         
 
-    def _features_metrics(self, za, prefix = ""):
+    def _features_metrics(self, za, zb = None, prefix = ""):
 
 
         result = {}
@@ -447,18 +447,30 @@ class ImageFeaturesPipeline:
         result[prefix + "mag"] = round((za**2).mean().item(), 5)
         result[prefix + "std"] = round(za.std(dim=0).mean().item(), 5)
 
-        
+        if zb is not None:
+            pos_cos = torch.nn.functional.cosine_similarity(za, zb, dim=-1).mean().item()
+        else:
+            pos_cos = 1
+
         # Negative match similarity via random batch permutation
         perm_idx = torch.randperm(za.shape[0], device=za.device)
         neg_cos = torch.nn.functional.cosine_similarity(za, za[perm_idx], dim=-1).mean().item()
 
+        if zb is not None:
+            d_pos = ((za - zb)**2).mean(dim=-1).mean().item()
+        else:
+            d_pos = 0
+
         # Pairs euclidean distances 
         d_neg = ((za - za[perm_idx])**2).mean(dim=-1).mean().item()
 
+        
         # SVD spectrum variance
         spectrum = self._compute_variance_spectrum(za, prefix)
 
+        result[prefix + "pos_cos"]  = round(pos_cos, 5)
         result[prefix + "neg_cos"]  = round(neg_cos, 5)
+        result[prefix + "d_po"]    = round(d_pos, 5)
         result[prefix + "d_neg"]    = round(d_neg, 5)
         result[prefix + "spectrum"] = spectrum
 
