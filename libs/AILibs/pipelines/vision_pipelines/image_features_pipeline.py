@@ -156,7 +156,7 @@ class ImageFeaturesPipeline:
         loss_func   = torch.nn.BCEWithLogitsLoss()
         loss_kp     = loss_func(ka, kp_gt_blurr)
         
-        
+
 
         # final loss
         loss = self.w_sim * loss_sim + self.w_ssl * loss_ssl + self.w_kp * loss_kp
@@ -335,18 +335,17 @@ class ImageFeaturesPipeline:
         }
 
     @torch.no_grad()
-    def _get_keypoint_metrics(self, logits, kp_positive, kp_negative):
+    def _get_keypoint_metrics(self, logits, kp_gt, kp_negative):
         probs = logits.sigmoid()
         preds = probs > 0.5
 
-        valid = (kp_positive > 0) | (kp_negative > 0)
-        gt_pos = kp_positive > 0
-        gt_neg = kp_negative > 0
+        gt_pos = kp_gt > 0.5
+        gt_neg = kp_gt <= 0.5
 
-        tp = (preds & gt_pos & valid).sum()
-        fp = (preds & gt_neg & valid).sum()
-        fn = (~preds & gt_pos & valid).sum()
-        tn = (~preds & gt_neg & valid).sum()
+        tp = (preds & gt_pos).sum()
+        fp = (preds & gt_neg).sum()
+        fn = (~preds & gt_pos).sum()
+        tn = (~preds & gt_neg).sum()
 
         eps = 1e-8
 
