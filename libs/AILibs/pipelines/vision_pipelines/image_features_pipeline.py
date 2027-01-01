@@ -177,13 +177,13 @@ class ImageFeaturesPipeline:
                 valid_count = valid_mask.sum().item()
 
                 if valid_count > 1: 
-                    z_features_metrics = self._features_metrics(valid_za_s, valid_zb_s, "z_")
+                    z_features_metrics = self._features_metrics(valid_za_s, valid_zb_s, prefix="z_")
                 else:
                     z_features_metrics = {}
 
                 
                 if z_kp.shape[0] > 0:
-                    kp_features_metrics = self._features_metrics(z_kp, "kp_z_")
+                    kp_features_metrics = self._features_metrics(z_kp, prefix="kp_z_")
                 else:
                     kp_features_metrics = {}
 
@@ -464,7 +464,7 @@ class ImageFeaturesPipeline:
         # Pairs euclidean distances 
         d_neg = ((za - za[perm_idx])**2).mean(dim=-1).mean().item()
 
-        
+
         # SVD spectrum variance
         spectrum = self._compute_variance_spectrum(za, prefix)
 
