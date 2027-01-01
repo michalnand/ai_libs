@@ -335,7 +335,7 @@ class ImageFeaturesPipeline:
         }
 
     @torch.no_grad()
-    def _get_keypoint_metrics(self, logits, kp_gt, kp_negative):
+    def _get_keypoint_metrics(self, logits, kp_gt):
         probs = logits.sigmoid()
         preds = probs > 0.5
 
@@ -359,8 +359,6 @@ class ImageFeaturesPipeline:
             "kp_precision": round(precision.item(), 5),
             "kp_recall": round(recall.item(), 5),
             "kp_f1": round(f1.item(), 5),
-            "kp_positive_rate": round((preds & valid).sum().float().div(valid.sum().clamp_min(1)).item(), 5),
-            "kp_mean_probability": round(probs[valid].mean().item() if valid.any() else 0.0, 5)
         }
 
     def _get_distinctiveness_indices(self, z, radius=4):
