@@ -118,16 +118,13 @@ class TinyCNNModel(torch.nn.Module):
         z1 = self.b1(z0)
         z2 = self.b2(z1)
         z3 = self.b3(z2)
-
-        print("z = ", z0.shape, z1.shape, z2.shape, z3.shape)
-
+        
 
         target_size = z0.shape[-2:]
         z1 = torch.nn.functional.interpolate(z1, size=target_size, mode="bilinear", align_corners=False)
         z2 = torch.nn.functional.interpolate(z2, size=target_size, mode="bilinear", align_corners=False)
         z3 = torch.nn.functional.interpolate(z3, size=target_size, mode="bilinear", align_corners=False)
         
-        print("zn = ", z0.shape, z1.shape, z2.shape, z3.shape)
 
         z_all = torch.concatenate([z0, z1, z2, z3], dim=1)
         z_all = self.conv_agg(z_all)
