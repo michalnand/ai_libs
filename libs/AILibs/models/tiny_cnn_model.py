@@ -56,7 +56,7 @@ class FeatureStage(torch.nn.Module):
         super().__init__()
 
         self.residual_0 = CNNBlock(in_ch, out_ch, out_ch, stride)
-        self.residual_1 = CNNBlock(out_ch, out_ch, out_ch, stride)
+        self.residual_1 = CNNBlock(out_ch, out_ch, out_ch, 1)
 
     def forward(self, x):
         y = self.residual_0(x)
