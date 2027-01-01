@@ -122,12 +122,14 @@ class TinyCNNModel(torch.nn.Module):
 
 
         z = self.conv_out_z_0(z_all)
-        z = self.act(z)
+        z = self.act(z) 
         z = self.conv_out_z_1(z)
 
         d = self.conv_out_d_0(z_all)
         d = self.act(d)
-        d = self.conv_out_d_1(d)    
+        d = self.conv_out_d_1(d)   
+
+        print(">>> ", x.shape, z.shape, d.shape) 
 
         return z, d
 
