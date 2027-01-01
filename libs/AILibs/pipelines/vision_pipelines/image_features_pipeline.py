@@ -149,7 +149,7 @@ class ImageFeaturesPipeline:
         _, candidates_mask, _ = self._get_distinctiveness_indices(za)
 
         # filter only points with less correlations
-        kp_gt       = self._select_diverse_candidates(candidates_mask.float(), za).detach()
+        kp_gt, z_kp = self._select_diverse_candidates(candidates_mask.float(), za).detach()
         kp_gt_blurr = self._blurr_mask(kp_gt, sigma=sigma_boundary).detach()
 
 
@@ -178,15 +178,13 @@ class ImageFeaturesPipeline:
                 else:
                     z_features_metrics = {}
 
-                '''
-                if za_c.shape[0] > 0 and za_c.shape[0] == zb_c.shape[0]:
-                    kp_features_metrics = self._features_metrics(za_c, zb_c, "kp_z_")
+                
+                if z_kp.shape[0] > 0:
+                    kp_features_metrics = self._features_metrics(z_kp, "kp_z_")
                 else:
                     kp_features_metrics = {}
 
-                kp_count = za_c.shape[0]
-                kp_ratio = kp_count/(za.shape[0]*za.shape[2]*za.shape[3])
-                '''
+               
                 
             log_result = {
                 "loss_total": round(loss.item(), 5),
@@ -195,7 +193,7 @@ class ImageFeaturesPipeline:
                 "loss_ssl": round(loss_ssl.item(), 5),
 
                 **z_features_metrics,
-                #**kp_features_metrics,
+                **kp_features_metrics,
                 **self._get_keypoint_metrics(ka, kp_gt),
 
                 "valid_ratio": round(valid_ratio, 3),
@@ -240,25 +238,27 @@ class ImageFeaturesPipeline:
 
 
 
+    
     def _select_diverse_candidates(self, candidates_mask, z, p=10.0):
         B, C, H, W = z.shape
-        device = z.device
 
-        # 1. Extract sparse candidate positions across the entire batch
+        # 1. Extract candidate positions
         p_pos = torch.where(candidates_mask[:, 0] > 0.5)
 
-        # Convert positions to flattened spatial indices
-        batch_idx = p_pos[0]
-        spatial_idx = p_pos[1] * W + p_pos[2]
+        # 2. Extract candidate features: (N, C)
+        z_selected = z.permute(0, 2, 3, 1)[p_pos]
 
-        # 2. Extract only candidate features: (N, C)
-        z_selected = z.permute(0, 2, 3, 1)[batch_idx, p_pos[1], p_pos[2]]
+        # Handle empty candidate set
+        if z_selected.shape[0] == 0:
+            return torch.zeros_like(candidates_mask), z_selected
 
-        
-        # 4. Pairwise cosine similarity across ALL candidates: (N, N)
+        # 3. Normalize features
+        z_selected = torch.nn.functional.normalize(z_selected, p=2, dim=1)
+
+        # 4. Pairwise cosine similarity: (N, N)
         similarity = z_selected @ z_selected.T
 
-        # 5. Average similarity to all other candidates
+        # 5. Average similarity to other candidates
         scores = (similarity.sum(dim=1) - 1.0) / max(z_selected.shape[0] - 1, 1)
 
         # 6. Select least correlated points
@@ -268,10 +268,13 @@ class ImageFeaturesPipeline:
 
         # 7. Reconstruct binary mask
         selected_mask = torch.zeros_like(candidates_mask)
+        selected_mask[p_pos[0][selected], 0, p_pos[1][selected], p_pos[2][selected]] = 1.0
 
-        selected_mask[batch_idx[selected], 0, p_pos[1][selected], p_pos[2][selected]] = 1.0
+        # 8. Return selected features
+        z_candidates = z_selected[selected]
 
-        return selected_mask
+        return selected_mask, z_candidates
+
 
 
     def _blurr_mask(self, Kp, sigma=1.5):
@@ -433,7 +436,7 @@ class ImageFeaturesPipeline:
 
         
 
-    def _features_metrics(self, za, zb, prefix = ""):
+    def _features_metrics(self, za, prefix = ""):
 
 
         result = {}
@@ -441,24 +444,18 @@ class ImageFeaturesPipeline:
         result[prefix + "mag"] = round((za**2).mean().item(), 5)
         result[prefix + "std"] = round(za.std(dim=0).mean().item(), 5)
 
-        # Positive match similarity
-        pos_cos = torch.nn.functional.cosine_similarity(za, zb, dim=-1).mean().item()
-
+        
         # Negative match similarity via random batch permutation
         perm_idx = torch.randperm(za.shape[0], device=za.device)
-        neg_cos = torch.nn.functional.cosine_similarity(za, zb[perm_idx], dim=-1).mean().item()
+        neg_cos = torch.nn.functional.cosine_similarity(za, za[perm_idx], dim=-1).mean().item()
 
         # Pairs euclidean distances 
-        d_pos = ((za - zb)**2).mean(dim=-1).mean().item()
-        d_neg = ((za - zb[perm_idx])**2).mean(dim=-1).mean().item()
+        d_neg = ((za - za[perm_idx])**2).mean(dim=-1).mean().item()
 
         # SVD spectrum variance
         spectrum = self._compute_variance_spectrum(za, prefix)
 
-
-        result[prefix + "pos_cos"]  = round(pos_cos, 5)
         result[prefix + "neg_cos"]  = round(neg_cos, 5)
-        result[prefix + "d_pos"]    = round(d_pos, 5)
         result[prefix + "d_neg"]    = round(d_neg, 5)
         result[prefix + "spectrum"] = spectrum
 
