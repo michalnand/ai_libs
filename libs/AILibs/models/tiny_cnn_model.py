@@ -110,26 +110,23 @@ class TinyCNNModel(torch.nn.Module):
         z1 = self.b1(z0)
         z2 = self.b2(z1)
 
-
+        # features aggregation 
         target_size = z0.shape[-2:]
         z1 = torch.nn.functional.interpolate(z1, size=target_size, mode="bilinear", align_corners=False)
         z2 = torch.nn.functional.interpolate(z2, size=target_size, mode="bilinear", align_corners=False)
-        
-
         z_all = torch.concatenate([z0, z1, z2], dim=1)
         z_all = self.conv_agg(z_all)
         z_all = self.act(z_all)
 
-
+        # features head
         z = self.conv_out_z_0(z_all)
         z = self.act(z) 
         z = self.conv_out_z_1(z)
 
+        # detector head 
         d = self.conv_out_d_0(z_all)
         d = self.act(d)
         d = self.conv_out_d_1(d)   
-
-        print(">>> ", x.shape, z.shape, d.shape) 
 
         return z, d
 
