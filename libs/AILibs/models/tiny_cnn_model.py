@@ -78,17 +78,23 @@ class TinyCNNModel(torch.nn.Module):
         self.conv_in = torch.nn.Conv2d(in_ch, 32, kernel_size=7, stride=2, padding=7//2)
         self.act     = torch.nn.SiLU()
 
-        self.b0 = CNNBlock(32, 64,  64, 2)  
-        self.b1 = CNNBlock(64, 128, 128, 2)
-        self.b2 = CNNBlock(128, 256, 128, 1)
-        self.b3 = CNNBlock(128, 2*num_features, 2*num_features, 1)  
+        self.b0 = CNNBlock(32, 64,   32, 2)  
+        self.b1 = CNNBlock(32, 64,   32, 2)
+        self.b2 = CNNBlock(32, 128,  64, 1)
+        self.b3 = CNNBlock(32, 128,  64, 1)  
 
+        self.conv_agg   = torch.nn.Conv2d(32 + 32 + 64 + 64, 2*num_features, kernel_size=3, stride=1, padding=1)
         self.conv_out_z = torch.nn.Conv2d(2*num_features, num_features, kernel_size=1, stride=1, padding=0)
         self.conv_out_d = torch.nn.Conv2d(2*num_features, 1, kernel_size=1, stride=1, padding=0)
 
         # Gain sqrt(2) because it feeds directly into SiLU
         torch.nn.init.orthogonal_(self.conv_in.weight, gain=math.sqrt(2))
         torch.nn.init.zeros_(self.conv_in.bias)
+
+
+        # Gain sqrt(2) because it feeds directly into SiLU
+        torch.nn.init.orthogonal_(self.conv_agg.weight, gain=math.sqrt(2))
+        torch.nn.init.zeros_(self.conv_agg.bias)
 
         # Gain 1.0 because this is a final projection layer mapping to the metric space
         torch.nn.init.orthogonal_(self.conv_out_z.weight, gain=1.0)
@@ -105,16 +111,27 @@ class TinyCNNModel(torch.nn.Module):
 
     def forward(self, x):
 
-        y = self.conv_in(x)
-        y = self.act(y)
+        z_ = self.conv_in(x)
+        z_ = self.act(z_)
 
-        y = self.b0(y)
-        y = self.b1(y)
-        y = self.b2(y)
-        y = self.b3(y)
+        z0 = self.b0(z_)
+        z1 = self.b1(z0)
+        z2 = self.b2(z1)
+        z3 = self.b3(z2)
 
-        z = self.conv_out_z(y)
-        d = self.conv_out_d(y)
+
+        target_size = z0.shape[-2:]
+        z1 = torch.nn.functional.interpolate(z1, size=target_size, mode="bilinear", align_corners=False)
+        z2 = torch.nn.functional.interpolate(z2, size=target_size, mode="bilinear", align_corners=False)
+        z3 = torch.nn.functional.interpolate(z3, size=target_size, mode="bilinear", align_corners=False)
+
+        z_all = torch.concatenate([z0, z1, z2, z3], dim=1)
+        z_all = self.conv_agg(z_all)
+        z_all = self.act(z_all)
+
+        
+        z = self.conv_out_z(z_all)
+        d = self.conv_out_d(z_all)
 
         return z, d
 
