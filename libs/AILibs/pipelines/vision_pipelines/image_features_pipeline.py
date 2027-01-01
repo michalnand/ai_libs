@@ -149,7 +149,10 @@ class ImageFeaturesPipeline:
         _, candidates_mask, _ = self._get_distinctiveness_indices(za)
 
         # filter only points with less correlations
-        kp_gt, z_kp = self._select_diverse_candidates(candidates_mask.float(), za).detach()
+        kp_gt, z_kp = self._select_diverse_candidates(candidates_mask.float(), za)
+        
+        kp_gt = kp_gt.detach()
+        z_kp  = z_kp.detach()
         kp_gt_blurr = self._blurr_mask(kp_gt, sigma=sigma_boundary).detach()
 
 
