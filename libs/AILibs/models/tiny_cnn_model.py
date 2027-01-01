@@ -3,49 +3,42 @@ import math
 
 class CNNBlock(torch.nn.Module):
 
-    def __init__(self, in_ch, h_ch, out_ch, stride = 1):
+    def __init__(self, in_ch, h_ch, out_ch, stride=1):
         super().__init__()
 
-        self.norm_0 = torch.nn.InstanceNorm2d(in_ch, affine=True)
+        self.norm = torch.nn.BatchNorm2d(in_ch)
 
-        self.conv0 = torch.nn.Conv2d(in_ch, h_ch, kernel_size=3, stride=stride, padding=1)
-        self.act0  = torch.nn.SiLU()
+        # Channel expansion
+        self.conv_expand = torch.nn.Conv2d(in_ch, h_ch, kernel_size=1)
 
-        self.conv1 = torch.nn.Conv2d(h_ch, out_ch, kernel_size=1, stride=1, padding=0)
-        self.act1  = torch.nn.SiLU()
+        # Spatial processing: one independent 3x3 filter per channel
+        self.conv_dw = torch.nn.Conv2d(h_ch, h_ch, kernel_size=3, stride=stride, padding=1, groups=h_ch)
 
-        # Gain sqrt(2) compensates for the signal loss through the upcoming SiLU
-        torch.nn.init.orthogonal_(self.conv0.weight, gain=math.sqrt(2))
-        torch.nn.init.zeros_(self.conv0.bias)   
+        # Channel projection
+        self.conv_project = torch.nn.Conv2d(h_ch, out_ch, kernel_size=1)
+        
+        self.act = torch.nn.SiLU()
 
-        # Gain 1.0 (or even smaller, like 0.1) is best for the end of a residual branch
-        # so it doesn't blow up the variance when added to the shortcut
-        torch.nn.init.orthogonal_(self.conv1.weight, gain=1.0)
-        torch.nn.init.zeros_(self.conv1.bias)   
-
+        # Residual shortcut
         if in_ch != out_ch or stride != 1:
-            self.conv_bp = torch.nn.Conv2d(in_ch, out_ch, kernel_size=1, stride=stride, padding=0)
-            # Shortcut connections should preserve the signal exactly
-            torch.nn.init.orthogonal_(self.conv_bp.weight, gain=1.0)
-            torch.nn.init.zeros_(self.conv_bp.bias)
+            self.conv_bp = torch.nn.Conv2d(in_ch, out_ch, kernel_size=1, stride=stride)
         else:
-            self.conv_bp = None
-            
+            self.conv_bp = torch.nn.Identity()
+
 
     def forward(self, x):
-        x = self.norm_0(x)
+        
+        y   = self.norm(x)
+        y   = self.conv_expand(y)
+        y   = self.act(y)
 
-        y = self.conv0(x)
-        y = self.act0(y)
+        y = self.conv_dw(y)
+        y = self.act(y)
 
-        y = self.conv1(y)
+        y = self.conv_project(y)
+        y = y + self.conv_bp(x)
 
-        if self.conv_bp is not None:
-            y = y + self.conv_bp(x)
-        else:
-            y = y + x
-
-        y = self.act1(y)
+        y = self.act(y)
 
         return y
 
@@ -55,8 +48,8 @@ class FeatureStage(torch.nn.Module):
     def __init__(self, in_ch, out_ch, stride = 1):
         super().__init__()
 
-        self.residual_0 = CNNBlock(in_ch, out_ch, out_ch, stride)
-        self.residual_1 = CNNBlock(out_ch, out_ch, out_ch, 1)
+        self.residual_0 = CNNBlock(in_ch,  2*out_ch, out_ch, stride)
+        self.residual_1 = CNNBlock(out_ch, 2*out_ch, out_ch, 1)
 
     def forward(self, x):
         y = self.residual_0(x)
